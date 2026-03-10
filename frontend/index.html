@@ -1,0 +1,988 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Live Caption AI</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Mono:ital,wght@0,400;0,700;1,400&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet" />
+
+  <style>
+    :root {
+      --bg: #080c10;
+      --surface: #0d1117;
+      --surface2: #161b22;
+      --border: #21262d;
+      --accent: #00e5a0;
+      --accent2: #00b8d4;
+      --accent-dim: rgba(0,229,160,0.12);
+      --text: #e6edf3;
+      --text-muted: #7d8590;
+      --text-dim: #484f58;
+      --red: #f85149;
+      --yellow: #e3b341;
+      --mono: 'Space Mono', monospace;
+      --sans: 'DM Sans', sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow-x: hidden;
+    }
+
+    /* Scanline overlay */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background: repeating-linear-gradient(
+        0deg,
+        transparent,
+        transparent 2px,
+        rgba(0,0,0,0.03) 2px,
+        rgba(0,0,0,0.03) 4px
+      );
+      pointer-events: none;
+      z-index: 9999;
+    }
+
+    /* ── Header ── */
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 18px 32px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      backdrop-filter: blur(12px);
+    }
+
+    .logo {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .logo-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+    }
+
+    .logo-text {
+      font-family: var(--mono);
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      color: var(--text);
+    }
+
+    .logo-text span {
+      color: var(--accent);
+    }
+
+    .status-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--text-dim);
+      transition: all 0.3s;
+    }
+
+    .status-dot.live {
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent);
+      animation: pulse-dot 1.5s infinite;
+    }
+
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.6; transform: scale(0.85); }
+    }
+
+    .header-actions {
+      display: flex;
+      gap: 10px;
+    }
+
+    /* ── Layout ── */
+    .container {
+      display: grid;
+      grid-template-columns: 1fr 320px;
+      grid-template-rows: 1fr auto;
+      flex: 1;
+      gap: 0;
+      height: calc(100vh - 65px);
+    }
+
+    /* ── Caption Display ── */
+    .caption-panel {
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid var(--border);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .caption-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 24px;
+      border-bottom: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-muted);
+      letter-spacing: 1px;
+      text-transform: uppercase;
+    }
+
+    .caption-counter {
+      background: var(--accent-dim);
+      color: var(--accent);
+      padding: 2px 10px;
+      border-radius: 20px;
+      font-size: 10px;
+    }
+
+    .captions-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+      scroll-behavior: smooth;
+    }
+
+    .captions-scroll::-webkit-scrollbar { width: 4px; }
+    .captions-scroll::-webkit-scrollbar-track { background: transparent; }
+    .captions-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+    .caption-empty {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-dim);
+      font-family: var(--mono);
+      font-size: 12px;
+      gap: 12px;
+      text-align: center;
+    }
+
+    .caption-empty svg {
+      opacity: 0.3;
+    }
+
+    .caption-line {
+      display: flex;
+      gap: 16px;
+      padding: 10px 0;
+      border-bottom: 1px solid rgba(33,38,45,0.5);
+      animation: fadeSlide 0.3s ease-out;
+      align-items: flex-start;
+    }
+
+    @keyframes fadeSlide {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .caption-line.latest {
+      background: linear-gradient(90deg, var(--accent-dim), transparent);
+      border-radius: 6px;
+      padding: 12px;
+      border-bottom: none;
+      margin: -2px 0;
+    }
+
+    .caption-line.latest .caption-text {
+      color: var(--accent);
+    }
+
+    .caption-ts {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--text-dim);
+      min-width: 70px;
+      margin-top: 2px;
+      flex-shrink: 0;
+    }
+
+    .caption-text {
+      font-size: 15px;
+      line-height: 1.6;
+      color: var(--text);
+      flex: 1;
+    }
+
+    /* Live typing effect */
+    .typing-cursor::after {
+      content: '▌';
+      color: var(--accent);
+      animation: blink 0.8s infinite;
+    }
+
+    @keyframes blink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0; }
+    }
+
+    /* ── Sidebar ── */
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      background: var(--surface);
+      overflow: hidden;
+    }
+
+    /* ── Controls ── */
+    .controls {
+      padding: 24px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .controls-title {
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      margin-bottom: 16px;
+    }
+
+    .btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      padding: 12px 20px;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      transition: all 0.2s;
+      margin-bottom: 10px;
+    }
+
+    .btn:last-child { margin-bottom: 0; }
+
+    .btn-start {
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      color: #000;
+    }
+
+    .btn-start:hover:not(:disabled) {
+      transform: translateY(-1px);
+      box-shadow: 0 4px 20px rgba(0,229,160,0.35);
+    }
+
+    .btn-stop {
+      background: rgba(248,81,73,0.12);
+      color: var(--red);
+      border: 1px solid rgba(248,81,73,0.3);
+    }
+
+    .btn-stop:hover:not(:disabled) {
+      background: rgba(248,81,73,0.2);
+      box-shadow: 0 0 12px rgba(248,81,73,0.2);
+    }
+
+    .btn-secondary {
+      background: var(--surface2);
+      color: var(--text-muted);
+      border: 1px solid var(--border);
+      font-size: 11px;
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    /* Recording indicator */
+    .recording-indicator {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px;
+      background: rgba(248,81,73,0.08);
+      border: 1px solid rgba(248,81,73,0.2);
+      border-radius: 8px;
+      margin-bottom: 10px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--red);
+    }
+
+    .recording-indicator.active { display: flex; }
+
+    .rec-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--red);
+      animation: pulse-dot 1s infinite;
+    }
+
+    /* Audio visualizer */
+    .visualizer {
+      height: 48px;
+      margin-bottom: 10px;
+      display: none;
+      align-items: center;
+      gap: 2px;
+      justify-content: center;
+      background: var(--surface2);
+      border-radius: 8px;
+      padding: 8px 12px;
+    }
+
+    .visualizer.active { display: flex; }
+
+    .bar {
+      width: 3px;
+      background: var(--accent);
+      border-radius: 3px;
+      transition: height 0.05s;
+      min-height: 3px;
+      opacity: 0.8;
+    }
+
+    /* ── Stats ── */
+    .stats {
+      padding: 20px 24px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .stats-title {
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      margin-bottom: 14px;
+    }
+
+    .stat-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .stat-card {
+      background: var(--surface2);
+      border-radius: 8px;
+      padding: 12px;
+      border: 1px solid var(--border);
+    }
+
+    .stat-value {
+      font-family: var(--mono);
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--accent);
+      line-height: 1;
+      margin-bottom: 4px;
+    }
+
+    .stat-label {
+      font-size: 10px;
+      color: var(--text-dim);
+      letter-spacing: 0.5px;
+    }
+
+    /* ── History ── */
+    .history-panel {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .history-header {
+      padding: 16px 24px 12px;
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+
+    .history-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 0 16px 16px;
+    }
+
+    .history-list::-webkit-scrollbar { width: 3px; }
+    .history-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+    .history-item {
+      padding: 10px 12px;
+      border-radius: 6px;
+      margin-bottom: 6px;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: all 0.15s;
+    }
+
+    .history-item:hover {
+      background: var(--surface2);
+      border-color: var(--border);
+    }
+
+    .history-item-title {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text);
+      margin-bottom: 4px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .history-item-meta {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--text-dim);
+    }
+
+    .history-empty {
+      padding: 20px;
+      text-align: center;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-dim);
+    }
+
+    /* ── Connection banner ── */
+    .connection-banner {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      padding: 10px 20px;
+      border-radius: 100px;
+      font-family: var(--mono);
+      font-size: 11px;
+      opacity: 0;
+      transition: all 0.3s;
+      z-index: 1000;
+      pointer-events: none;
+    }
+
+    .connection-banner.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .connection-banner.error {
+      background: rgba(248,81,73,0.15);
+      border: 1px solid rgba(248,81,73,0.4);
+      color: var(--red);
+    }
+
+    .connection-banner.success {
+      background: rgba(0,229,160,0.12);
+      border: 1px solid rgba(0,229,160,0.3);
+      color: var(--accent);
+    }
+
+    /* ── Timer ── */
+    .timer {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--text-muted);
+      text-align: center;
+      margin-bottom: 10px;
+      display: none;
+    }
+
+    .timer.active { display: block; }
+
+    /* Responsive */
+    @media (max-width: 768px) {
+      .container {
+        grid-template-columns: 1fr;
+        grid-template-rows: 1fr auto;
+      }
+      .sidebar {
+        border-top: 1px solid var(--border);
+        max-height: 280px;
+      }
+      .history-panel { display: none; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <div class="logo-icon">🎙</div>
+    <span class="logo-text">Live<span>Caption</span>.AI</span>
+  </div>
+  <div class="status-bar">
+    <div class="status-dot" id="statusDot"></div>
+    <span id="statusText">READY</span>
+  </div>
+  <div class="header-actions">
+    <button class="btn btn-secondary" style="width:auto;padding:8px 16px;margin:0" onclick="downloadTranscript()" id="btnDownload" disabled>
+      ↓ Download
+    </button>
+  </div>
+</header>
+
+<div class="container">
+  <!-- Caption Display -->
+  <div class="caption-panel">
+    <div class="caption-header">
+      <span>LIVE CAPTIONS</span>
+      <span class="caption-counter" id="captionCount">0 lines</span>
+    </div>
+    <div class="captions-scroll" id="captionsScroll">
+      <div class="caption-empty" id="emptyState">
+        <svg width="48" height="48" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+            d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"/>
+        </svg>
+        <div>Press <strong>Start Recording</strong> to begin</div>
+        <div style="font-size:10px;margin-top:4px">Captions will appear here in real-time</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Sidebar -->
+  <div class="sidebar">
+    <!-- Controls -->
+    <div class="controls">
+      <div class="controls-title">Controls</div>
+
+      <div class="recording-indicator" id="recordingIndicator">
+        <div class="rec-dot"></div>
+        RECORDING IN PROGRESS
+      </div>
+
+      <div class="visualizer" id="visualizer">
+        <!-- bars injected by JS -->
+      </div>
+
+      <div class="timer" id="timer">00:00</div>
+
+      <button class="btn btn-start" id="btnStart" onclick="startRecording()">
+        🎙 Start Recording
+      </button>
+      <button class="btn btn-stop" id="btnStop" onclick="stopRecording()" disabled>
+        ⏹ Stop Recording
+      </button>
+      <button class="btn btn-secondary" onclick="clearCaptions()">
+        ✕ Clear
+      </button>
+    </div>
+
+    <!-- Stats -->
+    <div class="stats">
+      <div class="stats-title">Session Stats</div>
+      <div class="stat-grid">
+        <div class="stat-card">
+          <div class="stat-value" id="statWords">0</div>
+          <div class="stat-label">Words</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value" id="statLines">0</div>
+          <div class="stat-label">Lines</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value" id="statTime">0s</div>
+          <div class="stat-label">Duration</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value" id="statConf">—</div>
+          <div class="stat-label">Confidence</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- History -->
+    <div class="history-panel">
+      <div class="history-header">Past Sessions</div>
+      <div class="history-list" id="historyList">
+        <div class="history-empty">No past sessions</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="connection-banner" id="banner"></div>
+
+<script>
+  // ── Config ──────────────────────────────────────────────────
+  const WS_URL = `ws://localhost:3001`;
+  const API_URL = `http://localhost:3001/api`;
+  const CHUNK_INTERVAL_MS = 3000; // send audio every 3s
+
+  // ── State ───────────────────────────────────────────────────
+  let ws = null;
+  let mediaRecorder = null;
+  let stream = null;
+  let sessionId = null;
+  let captions = [];
+  let wordCount = 0;
+  let timerInterval = null;
+  let startTime = null;
+  let audioCtx = null;
+  let analyser = null;
+  let animFrame = null;
+  let confidenceSum = 0;
+  let confidenceCount = 0;
+  let lastCaption = null;
+
+  // ── Visualizer bars ─────────────────────────────────────────
+  const viz = document.getElementById('visualizer');
+  const BAR_COUNT = 24;
+  const bars = [];
+  for (let i = 0; i < BAR_COUNT; i++) {
+    const b = document.createElement('div');
+    b.className = 'bar';
+    b.style.height = '4px';
+    viz.appendChild(b);
+    bars.push(b);
+  }
+
+  // ── WebSocket ────────────────────────────────────────────────
+  function connectWS() {
+    return new Promise((resolve, reject) => {
+      ws = new WebSocket(WS_URL);
+      ws.binaryType = 'arraybuffer';
+
+      ws.onopen = () => resolve();
+      ws.onerror = () => reject(new Error('WebSocket connection failed'));
+
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === 'session_start') {
+            sessionId = msg.sessionId;
+          } else if (msg.type === 'caption') {
+            addCaption(msg.text, msg.timestamp, msg.confidence);
+          } else if (msg.type === 'error') {
+            console.warn('Server error:', msg.message);
+          }
+        } catch (_) {}
+      };
+
+      ws.onclose = () => {
+        setStatus('DISCONNECTED', false);
+      };
+    });
+  }
+
+  // ── Recording ────────────────────────────────────────────────
+  async function startRecording() {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    } catch (err) {
+      showBanner('Microphone access denied', 'error');
+      return;
+    }
+
+    try {
+      await connectWS();
+    } catch (err) {
+      showBanner('Cannot connect to backend (is it running?)', 'error');
+      stream.getTracks().forEach(t => t.stop());
+      return;
+    }
+
+    // Setup audio analyser for visualizer
+    audioCtx = new AudioContext();
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 64;
+    const src = audioCtx.createMediaStreamSource(stream);
+    src.connect(analyser);
+    drawVisualizer();
+
+    // MediaRecorder
+    mediaRecorder = new MediaRecorder(stream, { mimeType: getBestMimeType() });
+
+    mediaRecorder.ondataavailable = (event) => {
+      if (event.data && event.data.size > 0 && ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(event.data);
+      }
+    };
+
+    mediaRecorder.start(CHUNK_INTERVAL_MS);
+
+    // UI
+    setRecordingUI(true);
+    setStatus('LIVE', true);
+    startTimer();
+    showBanner('Recording started', 'success');
+    document.getElementById('btnDownload').disabled = false;
+    loadHistory();
+  }
+
+  function stopRecording() {
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+      mediaRecorder.stop();
+    }
+    if (stream) {
+      stream.getTracks().forEach(t => t.stop());
+    }
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'end_session' }));
+      ws.close();
+    }
+    if (audioCtx) {
+      cancelAnimationFrame(animFrame);
+      audioCtx.close();
+    }
+
+    setRecordingUI(false);
+    setStatus('READY', false);
+    stopTimer();
+    showBanner('Recording stopped', 'success');
+
+    // Remove typing cursor from last line
+    if (lastCaption) {
+      lastCaption.classList.remove('latest');
+      const textEl = lastCaption.querySelector('.caption-text');
+      if (textEl) textEl.classList.remove('typing-cursor');
+    }
+  }
+
+  function getBestMimeType() {
+    const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg'];
+    return types.find(t => MediaRecorder.isTypeSupported(t)) || '';
+  }
+
+  // ── Captions ─────────────────────────────────────────────────
+  function addCaption(text, timestamp, confidence) {
+    if (!text || !text.trim()) return;
+
+    const ts = new Date(timestamp || Date.now());
+    const timeStr = ts.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+    // Remove latest class from previous
+    if (lastCaption) {
+      lastCaption.classList.remove('latest');
+      const prev = lastCaption.querySelector('.caption-text');
+      if (prev) prev.classList.remove('typing-cursor');
+    }
+
+    // Hide empty state
+    document.getElementById('emptyState').style.display = 'none';
+
+    // Create caption line
+    const line = document.createElement('div');
+    line.className = 'caption-line latest';
+    line.innerHTML = `
+      <span class="caption-ts">${timeStr}</span>
+      <span class="caption-text typing-cursor">${escapeHtml(text)}</span>
+    `;
+
+    const scroll = document.getElementById('captionsScroll');
+    scroll.appendChild(line);
+    scroll.scrollTop = scroll.scrollHeight;
+    lastCaption = line;
+
+    // Update state
+    captions.push({ text, timestamp: ts, confidence });
+    wordCount += text.trim().split(/\s+/).length;
+
+    if (confidence) {
+      confidenceSum += confidence;
+      confidenceCount++;
+    }
+
+    updateStats();
+  }
+
+  function updateStats() {
+    document.getElementById('statWords').textContent = wordCount;
+    document.getElementById('statLines').textContent = captions.length;
+    document.getElementById('captionCount').textContent = `${captions.length} line${captions.length !== 1 ? 's' : ''}`;
+    if (confidenceCount > 0) {
+      document.getElementById('statConf').textContent = `${Math.round((confidenceSum / confidenceCount) * 100)}%`;
+    }
+  }
+
+  function clearCaptions() {
+    captions = [];
+    wordCount = 0;
+    confidenceSum = 0;
+    confidenceCount = 0;
+    lastCaption = null;
+    const scroll = document.getElementById('captionsScroll');
+    scroll.innerHTML = `
+      <div class="caption-empty" id="emptyState">
+        <svg width="48" height="48" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+            d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"/>
+        </svg>
+        <div>Press <strong>Start Recording</strong> to begin</div>
+        <div style="font-size:10px;margin-top:4px">Captions will appear here in real-time</div>
+      </div>`;
+    updateStats();
+    document.getElementById('statTime').textContent = '0s';
+    document.getElementById('statConf').textContent = '—';
+  }
+
+  // ── Download ─────────────────────────────────────────────────
+  async function downloadTranscript() {
+    if (sessionId) {
+      window.open(`${API_URL}/transcripts/${sessionId}/download`, '_blank');
+    } else if (captions.length > 0) {
+      // Fallback: generate locally
+      const lines = captions.map(c => {
+        const ts = c.timestamp.toLocaleTimeString('en-US', { hour12: false });
+        return `[${ts}] ${c.text}`;
+      }).join('\n');
+      const blob = new Blob([`Live Caption AI Transcript\n${'─'.repeat(40)}\n\n${lines}`], { type: 'text/plain' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = 'transcript.txt'; a.click();
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  // ── History ──────────────────────────────────────────────────
+  async function loadHistory() {
+    try {
+      const res = await fetch(`${API_URL}/transcripts`);
+      if (!res.ok) return;
+      const sessions = await res.json();
+      const list = document.getElementById('historyList');
+
+      if (sessions.length === 0) {
+        list.innerHTML = '<div class="history-empty">No past sessions</div>';
+        return;
+      }
+
+      list.innerHTML = sessions.slice(0, 10).map(s => `
+        <div class="history-item" onclick="loadSession('${s.sessionId}')">
+          <div class="history-item-title">${new Date(s.createdAt).toLocaleString()}</div>
+          <div class="history-item-meta">${s.wordCount || 0} words · ${formatDuration(s.duration || 0)}</div>
+        </div>
+      `).join('');
+    } catch (_) {}
+  }
+
+  async function loadSession(sid) {
+    try {
+      const res = await fetch(`${API_URL}/transcripts/${sid}`);
+      if (!res.ok) return;
+      const { captions: caps } = await res.json();
+      clearCaptions();
+      caps.forEach(c => addCaption(c.text, c.timestamp, c.confidence));
+      sessionId = sid;
+    } catch (_) {}
+  }
+
+  // ── Visualizer ───────────────────────────────────────────────
+  function drawVisualizer() {
+    const data = new Uint8Array(analyser.frequencyBinCount);
+    function draw() {
+      animFrame = requestAnimationFrame(draw);
+      analyser.getByteFrequencyData(data);
+      bars.forEach((bar, i) => {
+        const value = data[i] || 0;
+        const h = Math.max(3, (value / 255) * 40);
+        bar.style.height = h + 'px';
+        bar.style.opacity = 0.4 + (value / 255) * 0.6;
+      });
+    }
+    draw();
+  }
+
+  // ── Timer ────────────────────────────────────────────────────
+  function startTimer() {
+    startTime = Date.now();
+    document.getElementById('timer').classList.add('active');
+    timerInterval = setInterval(() => {
+      const elapsed = Math.floor((Date.now() - startTime) / 1000);
+      document.getElementById('timer').textContent = formatDuration(elapsed, true);
+      document.getElementById('statTime').textContent = formatDuration(elapsed);
+    }, 1000);
+  }
+
+  function stopTimer() {
+    clearInterval(timerInterval);
+    document.getElementById('timer').classList.remove('active');
+  }
+
+  // ── UI helpers ───────────────────────────────────────────────
+  function setRecordingUI(recording) {
+    document.getElementById('btnStart').disabled = recording;
+    document.getElementById('btnStop').disabled = !recording;
+    document.getElementById('recordingIndicator').classList.toggle('active', recording);
+    document.getElementById('visualizer').classList.toggle('active', recording);
+  }
+
+  function setStatus(text, live) {
+    document.getElementById('statusText').textContent = text;
+    document.getElementById('statusDot').className = 'status-dot' + (live ? ' live' : '');
+  }
+
+  function showBanner(msg, type) {
+    const banner = document.getElementById('banner');
+    banner.textContent = msg;
+    banner.className = `connection-banner ${type} show`;
+    setTimeout(() => banner.classList.remove('show'), 3000);
+  }
+
+  function formatDuration(seconds, padded = false) {
+    if (padded) {
+      const m = Math.floor(seconds / 60).toString().padStart(2, '0');
+      const s = (seconds % 60).toString().padStart(2, '0');
+      return `${m}:${s}`;
+    }
+    if (seconds < 60) return `${seconds}s`;
+    return `${Math.floor(seconds / 60)}m${seconds % 60}s`;
+  }
+
+  function escapeHtml(str) {
+    const d = document.createElement('div');
+    d.textContent = str;
+    return d.innerHTML;
+  }
+
+  // ── Init ─────────────────────────────────────────────────────
+  loadHistory();
+</script>
+</body>
+</html>
